@@ -203,6 +203,7 @@ const LOCAL = window.MODO_LOCAL || null;
 const DOMINIO = '@equatorialenergia.com.br';
 const GESTAO = 'Gestão';
 const EXCELJS = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+const JSZIP = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
 const $ = s => document.querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 const hoje = () => new Date(Date.now() - new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
@@ -656,7 +657,7 @@ function htmlTabela() {
       <td>${sel(L().status, r.status, 'data-c="status"')}</td></tr>`);
   }
   return `<div class="intro"><div><h2>${esc(titulo)}</h2><div class="mut">${sub}</div></div>
-    <div class="acoes"><button class="btn" data-exp="aba" title="Baixa as linhas visíveis (com os filtros) em Excel, com listas suspensas, para tratar fora e reimportar">Exportar esta aba</button></div></div>
+    <div class="acoes"><button class="btn" data-exp="aba" title="Baixa um ZIP com a planilha das linhas visíveis (com os filtros) e as fotos de evidência">Exportar esta aba</button></div></div>
     ${filtros}
     <div class="card tw"><table><thead><tr>${cab}</tr></thead><tbody id="tb">${linhas.join('')}</tbody></table>
     <div class="vazio-msg hide" id="semRes">Nenhuma reclamação com esses filtros.</div></div>`;
@@ -709,7 +710,7 @@ conteudo.addEventListener('click', e => {
   const as = e.target.closest('[data-assumir]');
   if (as) { setReg(as.dataset.assumir, 'responsavel', S.email); renderAbas(); renderConteudo(); return; }
   const ex = e.target.closest('[data-exp]');
-  if (ex) { exportar(ex.dataset.exp); return; }
+  if (ex) { if (!ex.disabled) { ex.disabled = true; exportar(ex.dataset.exp, ex); } return; }
   if (e.target.id === 'salvaListas') { salvarListas(); return; }
   if (e.target.closest('select,input,textarea,button,a,label')) return;
   const tr = e.target.closest('tr.lin[data-id]'); if (tr) abrir(tr.dataset.id, S.aba === 'outros');
@@ -894,14 +895,25 @@ function botoesModal(botoes) {
 function fecharModal() { $('#modal').className = 'hide'; $('#modal').innerHTML = ''; }
 
 // ---------------- Excel ----------------
-let _exceljs = null;
-function carregarExcelJS() {
-  if (window.ExcelJS) return Promise.resolve();
-  return _exceljs = _exceljs || new Promise((ok, err) => { const s = document.createElement('script'); s.src = EXCELJS; s.onload = ok; s.onerror = () => { _exceljs = null; err(new Error('Não foi possível carregar o leitor de Excel (sem internet?).')); }; document.head.appendChild(s); });
+const _libs = {};
+function carregarLib(url, global) {
+  if (window[global]) return Promise.resolve();
+  return _libs[url] = _libs[url] || new Promise((ok, err) => { const s = document.createElement('script'); s.src = url; s.onload = ok; s.onerror = () => { delete _libs[url]; err(new Error('Não foi possível carregar o leitor de Excel/ZIP (sem internet?).')); }; document.head.appendChild(s); });
 }
+const carregarExcelJS = () => carregarLib(EXCELJS, 'ExcelJS');
+const carregarJSZip = () => carregarLib(JSZIP, 'JSZip');
 function dataExcel(v) { if (!v) return null; const [a, m, d] = v.split('-').map(Number); return new Date(Date.UTC(a, m - 1, d)); }
-async function exportar(tipo) {
-  try { await carregarExcelJS(); } catch (e) { alert(e.message); return; }
+// exporta um ZIP: planilha (com link para as fotos de cada linha) + pasta fotos/<ID>/ com as evidências decifradas
+async function exportar(tipo, botao) {
+  const rotulo = botao ? botao.textContent : '';
+  const aviso = t => { if (botao) botao.textContent = t; };
+  try { aviso('Preparando…'); await Promise.all([carregarExcelJS(), carregarJSZip()]); }
+  catch (e) { alert(e.message); aviso(rotulo); return; }
+  try { await montarExportacao(tipo, aviso); }
+  catch (e) { alert('Não foi possível exportar: ' + e.message); }
+  finally { aviso(rotulo); if (botao) botao.disabled = false; }
+}
+async function montarExportacao(tipo, aviso) {
   let regs, nome;
   if (tipo === 'todas') { regs = S.dados.registros; nome = 'TODAS'; }
   else { regs = regsDaAba(S.aba).filter(r => passaFiltro(r, S.filtros)); nome = S.aba === 'todas' ? 'TODAS' : S.aba === 'meus' ? 'MEUS_' + S.nome.replace(/\s+/g, '_') : (S.aba.slice(2) || 'SEM_SETOR'); }
@@ -909,8 +921,9 @@ async function exportar(tipo) {
   const wb = new ExcelJS.Workbook(); wb.creator = S.nome;
   const ws = wb.addWorksheet('Reclamações', { views: [{ state: 'frozen', ySplit: 1, xSplit: 2 }] });
   ws.columns = COLS.map(([k, t]) => ({ header: t, key: k, width: ['relato','acao','evidencia','endereco','protocolos'].includes(k) ? 48 : ['consumidor','categoria','responsavel','setor'].includes(k) ? 26 : k === 'id' ? 8 : 16 }))
-    .concat([{ header: 'Fotos no painel (qtd.)', key: '_fotos', width: 12 }]);
-  regs.forEach(r => ws.addRow(Object.assign(Object.fromEntries(COLS.map(([k]) => [k, k === 'responsavel' ? nomeU(r[k]) : CAMPOS_DATA.includes(k) ? dataExcel(r[k]) : (['totalClientes','totalReclamacao'].includes(k) && r[k] !== '' && !isNaN(r[k]) ? Number(r[k]) : r[k] || '')])), { _fotos: (r.fotos || []).length })));
+    .concat([{ header: 'Fotos (abre a pasta)', key: '_fotos', width: 14 }]);
+  regs.forEach(r => ws.addRow(Object.assign(Object.fromEntries(COLS.map(([k]) => [k, k === 'responsavel' ? nomeU(r[k]) : CAMPOS_DATA.includes(k) ? dataExcel(r[k]) : (['totalClientes','totalReclamacao'].includes(k) && r[k] !== '' && !isNaN(r[k]) ? Number(r[k]) : r[k] || '')])), { _fotos: r.fotos.length ? { text: r.fotos.length + (r.fotos.length > 1 ? ' fotos' : ' foto'), hyperlink: `fotos/${r.id}/` } : '' })));
+  ws.getColumn('_fotos').eachCell((c, n) => { if (n > 1 && c.value) c.font = { color: { argb: 'FF1F5FBF' }, underline: true }; });
   const cab = ws.getRow(1); cab.font = { bold: true, color: { argb: 'FFFFFFFF' } }; cab.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF132033' } }; cab.alignment = { vertical: 'middle', wrapText: true }; cab.height = 30;
   const editaveis = ['setor','prioridade','status','statusSetor','responsavel','prazo','acao','dataConclusao','evidencia','totalClientes','totalReclamacao'];
   COLS.forEach(([k], i) => { if (editaveis.includes(k)) cab.getCell(i + 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F5FBF' } }; });
@@ -933,9 +946,31 @@ async function exportar(tipo) {
   });
   CAMPOS_DATA.forEach(k => { const l = ws.getColumn(k).letter; const regra = { type: 'date', operator: 'greaterThan', allowBlank: true, formulae: [new Date(Date.UTC(2020, 0, 1))], showErrorMessage: true, errorStyle: 'warning', error: 'Use uma data (dd/mm/aaaa).' };
     if (ws.dataValidations && ws.dataValidations.add) ws.dataValidations.add(`${l}2:${l}${ultima}`, regra); });
-  const buf = await wb.xlsx.writeBuffer();
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-  a.download = `Reclamacoes_${nome}_${hoje()}.xlsx`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  const xlsx = await wb.xlsx.writeBuffer();
+  const base = `Reclamacoes_${nome}_${hoje()}`;
+  const zip = new JSZip();
+  zip.file(base + '.xlsx', xlsx);
+  const total = regs.reduce((n, r) => n + r.fotos.length, 0), falhas = [];
+  let feitas = 0;
+  for (const r of regs) for (const [k, f] of r.fotos.entries()) {
+    aviso(`Fotos ${++feitas} de ${total}…`);
+    try {
+      const blob = await (await fetch(await urlFoto(r.id, f.arq))).blob();
+      zip.file(`fotos/${r.id}/${r.id}_${(f.t || '').slice(0, 10)}_${String(k + 1).padStart(2, '0')}.jpg`, blob);
+    } catch (e) { falhas.push(`${r.id}: ${f.nome}`); }
+  }
+  zip.file('LEIA-ME.txt', [
+    'Reclamações PROCON / MP · Regional Picos', `Exportado por ${S.nome} em ${new Date().toLocaleString('pt-BR')}.`, '',
+    `${base}.xlsx: ${regs.length} reclamações. A última coluna abre a pasta de fotos da linha (extraia o ZIP antes de abrir a planilha).`,
+    `fotos/<ID>/: ${total - falhas.length} fotos de evidência, nomeadas por ID e data.`, '',
+    'Para devolver a tratativa ao painel: preencha as colunas azuis e use "Importar" com a planilha ou com este ZIP.',
+    'Este arquivo contém dados pessoais (CPF, endereço): não compartilhe fora da equipe.',
+    falhas.length ? '\nFotos que não puderam ser baixadas:\n' + falhas.join('\n') : ''].join('\r\n'));
+  aviso('Compactando…');
+  const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = base + '.zip'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  if (falhas.length) alert(`${falhas.length} foto(s) não puderam ser baixadas; a lista está no LEIA-ME.txt.`);
 }
 
 // ---------------- importação ----------------
@@ -943,7 +978,7 @@ $('#bImport').onclick = () => {
   abrirModal('Importar planilha', `
     <p class="mut" style="margin-top:0">Aceita a planilha exportada pelo painel (respondida ou não) e a planilha original de controle. As linhas são casadas pelo ID:</p>
     <ul class="mut" style="margin:0 0 14px;padding-left:20px;font-size:13px"><li>ID que já existe: atualiza só os campos que mudaram;</li><li>ID novo: entra como reclamação nova;</li><li>célula vazia não apaga o que já está no painel.</li></ul>
-    <label class="soltar" id="mSoltar"><input type="file" id="mArq" accept=".xlsx" class="hide">Arraste o arquivo .xlsx aqui ou <b style="color:var(--acc)">clique para escolher</b></label>
+    <label class="soltar" id="mSoltar"><input type="file" id="mArq" accept=".xlsx,.zip" class="hide">Arraste a planilha (.xlsx) ou o ZIP exportado aqui ou <b style="color:var(--acc)">clique para escolher</b></label>
     <div id="mPrevia"></div>`, [['Cancelar']]);
   const z = $('#mSoltar');
   $('#mArq').onchange = e => e.target.files[0] && lerImportacao(e.target.files[0]);
@@ -975,7 +1010,15 @@ async function lerImportacao(arq) {
   const pv = $('#mPrevia'); pv.innerHTML = '<p class="mut">Lendo…</p>';
   try {
     await carregarExcelJS();
-    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await arq.arrayBuffer());
+    let conteudo = await arq.arrayBuffer();
+    if (/\.zip$/i.test(arq.name)) {
+      await carregarJSZip();
+      const z = await JSZip.loadAsync(conteudo);
+      const x = Object.values(z.files).find(f => !f.dir && /\.xlsx$/i.test(f.name) && !/(^|\/)~\$/.test(f.name));
+      if (!x) throw new Error('O ZIP não tem nenhuma planilha .xlsx.');
+      conteudo = await x.async('arraybuffer');
+    }
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(conteudo);
     // acha a aba e a linha de cabeçalho (procura "ID" e "Consumidor" nas 15 primeiras linhas)
     const mapa = {}; COLS.forEach(([k, t, al]) => { mapa[norm(t)] = k; (al || []).forEach(a => { mapa[norm(a)] = k; }); });
     let ws = null, linCab = 0, colunas = null;
