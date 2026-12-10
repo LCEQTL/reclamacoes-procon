@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuração | Reclamações PROCON / MP</title>
+<style>
+  :root { --bg:#f4f6f9; --card:#fff; --ink:#1c2430; --mut:#5d6878; --line:#dde2ea; --acc:#1f5fbf; --ok:#1d7a46; --err:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:760px; margin:32px auto; padding:0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:24px; margin-bottom:16px; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:16px; margin:0 0 12px; }
+  p.mut, .mut { color:var(--mut); }
+  label { display:block; font-weight:600; font-size:13px; margin:14px 0 4px; }
+  input[type=text], input[type=password] { width:100%; padding:9px 11px; border:1px solid var(--line); border-radius:8px; font:inherit; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:8px; padding:10px 18px; font:inherit; font-weight:600; cursor:pointer; margin-top:18px; }
+  button:disabled { opacity:.5; cursor:wait; }
+  #log { white-space:pre-wrap; font:13px/1.6 ui-monospace,Consolas,monospace; background:#0f1722; color:#d6e2f0; border-radius:8px; padding:14px; min-height:60px; }
+  .ok { color:#7ee2a8; } .err { color:#ff9b91; }
+  small { color:var(--mut); display:block; margin-top:3px; }
+  textarea { width:100%; min-height:150px; font:12px ui-monospace,Consolas,monospace; }
+  ol li { margin-bottom:4px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <h1>Configuração do painel</h1>
+    <p class="mut">Use uma vez para ligar o token e a base ao repositório, ou de novo para trocar a palavra-chave ou o token. O token e a base são cifrados aqui no navegador antes de ir para o GitHub.</p>
+  </div>
+
+  <div class="card">
+    <h2>1. Repositório e token</h2>
+    <div class="row">
+      <div><label for="owner">Dono (usuário ou organização)</label><input id="owner" type="text" autocomplete="off"></div>
+      <div><label for="repo">Repositório</label><input id="repo" type="text" value="reclamacoes-procon" autocomplete="off"></div>
+    </div>
+    <label for="token">Token do GitHub (fine-grained, só este repositório, Contents: Read and write)</label>
+    <input id="token" type="password" autocomplete="off" placeholder="github_pat_...">
+  </div>
+
+  <div class="card">
+    <h2>2. Palavra-chave da equipe</h2>
+    <div class="row">
+      <div><label for="senha">Nova palavra-chave</label><input id="senha" type="password" autocomplete="new-password"><small>Recomendado: frase com 4 ou mais palavras (14+ caracteres).</small></div>
+      <div><label for="senha2">Repetir</label><input id="senha2" type="password" autocomplete="new-password"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3. Base de dados</h2>
+    <label for="arquivo">Arquivo inicial (dados_iniciais.json)</label>
+    <input id="arquivo" type="file" accept=".json,application/json">
+    <small>Escolha o arquivo só na primeira vez, ou para substituir a base inteira. Ele contém CPFs: não suba esse arquivo para o repositório.</small>
+    <label for="senhaAntiga">Palavra-chave atual (só se for trocar a palavra-chave mantendo a base existente)</label>
+    <input id="senhaAntiga" type="password" autocomplete="off">
+    <button id="go">Configurar</button>
+  </div>
+
+  <div class="card">
+    <h2>Andamento</h2>
+    <div id="log">Aguardando…</div>
+    <div id="manual" style="display:none">
+      <p class="mut">Se não deu para gravar o <b>config.js</b> automaticamente, substitua o conteúdo dele no branch principal por:</p>
+      <textarea id="cfgTxt" readonly></textarea>
+    </div>
+  </div>
+</main>
+
+<script src="cripto.js"></script>
+<script src="config.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const logEl = $('log');
+function log(msg, cls) { if (logEl.textContent === 'Aguardando…') logEl.textContent = ''; const s = document.createElement('div'); if (cls) s.className = cls; s.textContent = msg; logEl.appendChild(s); }
+
+// tenta adivinhar dono/repositório a partir do endereço do GitHub Pages
+(function () {
+  const C = window.CONFIG || {};
+  const m = location.hostname.match(/^([^.]+)\.github\.io$/i);
+  $('owner').value = C.owner || (m ? m[1] : '');
+  const p = location.pathname.split('/').filter(Boolean)[0];
+  if (C.repo) $('repo').value = C.repo; else if (m && p && !p.endsWith('.html')) $('repo').value = p;
+})();
+
+$('go').onclick = async () => {
+  const btn = $('go'); btn.disabled = true; logEl.textContent = '';
+  try {
+    let info0Publico = true;
+    const owner = $('owner').value.trim(), repo = $('repo').value.trim(), token = $('token').value.trim();
+    const senha = $('senha').value, senha2 = $('senha2').value;
+    if (!owner || !repo || !token) throw new Error('Preencha dono, repositório e token.');
+    if (senha.length < 6) throw new Error('A palavra-chave precisa ter pelo menos 6 caracteres.');
+    if (senha.length < 14 && info0Publico !== false && !confirm('Palavra-chave curta: se o repositório for público, alguém que baixe o arquivo cifrado consegue descobri-la por tentativa e erro e, com ela, ler a base e usar o token. Continuar mesmo assim?')) throw new Error('Cancelado. Escolha uma frase mais longa.');
+    if (senha !== senha2) throw new Error('As duas palavras-chave não conferem.');
+    const C = Object.assign({ branchDados: 'dados', arquivoDados: 'dados.json.enc' }, window.CONFIG || {}, { owner, repo });
+    const gh = GH(token, owner, repo);
+
+    log('Verificando acesso ao repositório…');
+    const info = await gh.req('GET', '');
+    if (info.permissions && !info.permissions.push) throw new Error('O token não tem permissão de escrita neste repositório.');
+    log('OK: ' + info.full_name + (info.private ? ' (privado)' : ' (público: dados e token ficarão cifrados)'), 'ok');
+
+    // ---- base de dados ----
+    let textoBase = null;
+    const f = $('arquivo').files[0];
+    const atual = await gh.lerArquivo(C.arquivoDados, C.branchDados).catch(e => { if (e.status === 404 || e.status === 409) return null; throw e; });
+    if (f) {
+      textoBase = await f.text();
+      const j = JSON.parse(textoBase);
+      if (!Array.isArray(j.registros)) throw new Error('Arquivo inválido: falta a lista "registros".');
+      if (atual && !confirm('Já existe uma base no branch "' + C.branchDados + '". Substituir pela do arquivo? Todas as respostas registradas serão perdidas (continuam no histórico do Git).')) throw new Error('Cancelado.');
+      log('Base do arquivo: ' + j.registros.length + ' registros.');
+    } else if (atual) {
+      const antiga = $('senhaAntiga').value || senha;
+      log('Mantendo a base existente; decifrando…');
+      textoBase = await decifrar(JSON.parse(atual.texto), antiga);
+      log('Base existente decifrada.', 'ok');
+    } else {
+      throw new Error('Ainda não há base no repositório: escolha o arquivo dados_iniciais.json.');
+    }
+    log('Cifrando a base…');
+    const pacote = JSON.stringify(await cifrar(textoBase, senha));
+    const msg = 'Configuração da base cifrada';
+    if (await gh.branchExiste(C.branchDados)) {
+      await gh.gravarArquivo(C.arquivoDados, C.branchDados, pacote, atual && atual.sha, msg);
+    } else {
+      log('Criando o branch "' + C.branchDados + '" (só com os dados)…');
+      await gh.criarBranchOrfao(C.branchDados, C.arquivoDados, pacote, msg);
+    }
+    log('Base gravada em ' + C.branchDados + '/' + C.arquivoDados, 'ok');
+
+    // ---- token ----
+    log('Cifrando o token…');
+    const tokenCifrado = await cifrar(token, senha);
+    const cfg = '// Gerado pelo setup.html em ' + new Date().toLocaleString('pt-BR') + '. Não contém segredo em texto aberto:\n' +
+      '// o token só é decifrado no navegador com a palavra-chave.\nwindow.CONFIG = ' +
+      JSON.stringify({ owner, repo, branchDados: C.branchDados, arquivoDados: C.arquivoDados, tokenCifrado }, null, 2) + ';\n';
+    $('cfgTxt').value = cfg;
+    try {
+      const principal = info.default_branch;
+      const cfgAtual = await gh.lerArquivo('config.js', principal);
+      await gh.gravarArquivo('config.js', principal, cfg, cfgAtual && cfgAtual.sha, 'Atualiza config.js (token cifrado)');
+      log('config.js gravado no branch ' + principal + '. O GitHub Pages republica em 1 a 2 minutos.', 'ok');
+    } catch (e) {
+      log('Não consegui gravar o config.js (' + e.message + '). Copie o texto abaixo para ele.', 'err');
+      $('manual').style.display = 'block';
+    }
+    log('\nPronto. Passe a palavra-chave para a equipe por um canal seguro (não junto com o link).', 'ok');
+    $('token').value = ''; $('senha').value = ''; $('senha2').value = ''; $('senhaAntiga').value = '';
+  } catch (e) {
+    log('Erro: ' + e.message, 'err');
+  } finally { btn.disabled = false; }
+};
+</script>
+</body>
+</html>
