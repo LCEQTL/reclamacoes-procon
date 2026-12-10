@@ -14,8 +14,11 @@ Painel estático (GitHub Pages) para atribuir setor às reclamações e cada set
 - **Abas**: seu setor (editável) · Meus · Painel · Todas · Gerência (edita tudo) · Outros setores (só visualização) · Usuários e listas. Quem é da Gestão abre direto na Gerência.
 - **Setor e responsável**: pode haver setor sem responsável, mas não responsável sem setor. Atribuir alguém (ou "Assumir") leva a reclamação para o setor da pessoa; trocar o setor tira o responsável que é de outro setor.
 - **Evidências em foto**: no detalhe da reclamação. Cada foto é reduzida no navegador (até 1600 px, JPEG, alvo ≤ 450 KB) e cifrada antes de subir para `dados/evidencias/<ID>/`.
-- **Exportar esta aba**: Excel com as linhas visíveis (respeita filtros); colunas azuis = campos de tratativa, com listas suspensas.
-- **Importar**: aceita o Excel exportado (respondido) e a planilha original. Casa pelo ID: atualiza só o que mudou, IDs novos viram linhas novas, célula vazia não apaga, aplica as mesmas regras de setor/responsável. Mostra prévia antes de aplicar.
+- **Exportar esta aba**: ZIP com a planilha das linhas visíveis (respeita filtros) e a pasta `fotos/<ID>/` com as evidências decifradas. Na planilha, colunas azuis = campos de tratativa (com listas suspensas) e a última coluna abre a pasta de fotos da linha.
+- **Importar**: aceita o ZIP ou o Excel exportado (respondido) e a planilha original. Casa pelo ID: atualiza só o que mudou, IDs novos viram linhas novas, célula vazia não apaga, aplica as mesmas regras de setor/responsável. Mostra prévia antes de aplicar.
+
+## Atualizar o site
+Abra o `update.html` (recebido à parte, não vai para o repositório) no navegador, informe a palavra-chave e clique em "Atualizar repositório". Ele envia os arquivos novos, cria o que faltar (config, branch `dados`, Pages) e nunca mexe em dados ou fotos já existentes.
 
 ## Primeira configuração
 1. Crie o repositório `reclamacoes-procon` com um README e suba estes arquivos no `main` (**sem** o `dados_iniciais.json`).
