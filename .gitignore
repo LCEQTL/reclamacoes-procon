@@ -1,0 +1,5 @@
+# base com CPFs em texto aberto e pacote de atualização: nunca subir
+dados_iniciais.json
+update.html
+*.xlsx
+*.zip
