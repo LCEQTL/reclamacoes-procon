@@ -91,6 +91,16 @@
   .kpi.eu { border-color:#b9cdf0; background:#f6f9ff; }
   .grid2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); gap:14px; margin-bottom:14px; }
   .bloco { padding:16px 18px; } .bloco h3 { font-size:14px; margin:0 0 12px; }
+  .grid3 { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.4fr); gap:14px; margin-bottom:14px; }
+  @media (max-width:1150px){ .grid3 { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  @media (max-width:760px){ .grid3 { grid-template-columns:1fr; } }
+  .grid3 .barras { grid-template-columns:minmax(0,46%) 1fr 34px; }
+  .grid3 .barras .rot { max-width:none; }
+  table.resumo .zero { color:#c3c9d3; }
+  table.resumo tr.tot td { border-top:1px solid var(--line); background:#fafbfd; }
+  .pct { display:flex; align-items:center; justify-content:flex-end; gap:8px; }
+  .pct i { width:64px; height:6px; background:var(--soft); border-radius:3px; overflow:hidden; display:inline-block; }
+  .pct i b { display:block; height:100%; background:var(--ok); }
   .barras { display:grid; grid-template-columns:minmax(120px,max-content) 1fr 44px; gap:6px 10px; align-items:center; font-size:13px; }
   .barras .rot { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:260px; }
   .barras .trilho { height:14px; position:relative; }
@@ -177,7 +187,7 @@
 
 <section id="app" class="hide">
   <header>
-    <div><h1>Reclamações PROCON / MP</h1><div class="sub" id="subt">Regional Picos</div></div>
+    <div><h1>Reclamações PROCON / MP</h1></div>
     <div class="esp"></div>
     <span id="sync" class="ok">Sincronizado</span>
     <button id="bImport" title="Importar planilha (.xlsx)">Importar</button>
@@ -216,30 +226,43 @@ const COLS = [
   ['id','ID'], ['grupo','Grupo de origem'], ['item','Item na representação'], ['categoria','Categoria'], ['consumidor','Consumidor'],
   ['cpf','CPF / CNPJ'], ['municipio','Município informado'], ['endereco','Endereço / localidade'], ['atendimento','Atendimento'],
   ['uc','UC / conta / matrícula / nº informado'], ['protocolos','Protocolos e referências (original)'], ['relato','Relato do consumidor'],
-  ['setor','Setor responsável', ['PROCESSO','SETOR']], ['prioridade','Prioridade'], ['status','Status geral', ['STATUS']],
-  ['statusSetor','Status do setor', ['STATUS2']], ['responsavel','Responsável'], ['prazo','Prazo'], ['acao','Ação / diagnóstico'],
+  ['setor','Setor responsável', ['PROCESSO','SETOR']], ['prioridade','Prioridade'], ['status','Status', ['STATUS GERAL']],
+  ['responsavel','Responsável'], ['prazo','Prazo'], ['acao','Ação / diagnóstico'],
   ['dataConclusao','Data de conclusão'], ['evidencia','Evidência / retorno'], ['totalClientes','Total de clientes'], ['totalReclamacao','Total de reclamações', ['TOTAL DE RECLAMACAO']]
 ];
-const ROTULO = Object.assign(Object.fromEntries(COLS.map(c => [c[0], c[1]])), { fotos: 'Foto' });
+const ROTULO = Object.assign(Object.fromEntries(COLS.map(c => [c[0], c[1]])), { fotos: 'Foto', statusSetor: 'Status do setor (antigo)' });
 const CAMPOS_DATA = ['prazo', 'dataConclusao'];
-const CAMPOS_LISTA = { setor: 'setores', prioridade: 'prioridade', status: 'status', statusSetor: 'statusSetor', categoria: 'categorias' };
+const CAMPOS_LISTA = { setor: 'setores', prioridade: 'prioridade', status: 'status', categoria: 'categorias' };
 
 let S = { senha:null, email:'', nome:'', setor:'', store:null, dados:null, versao:null,
   pend:{}, pendLog:{}, salvando:false, timer:null, erro:null, aba:'painel', filtros:{}, aberto:null };
 
 // ---------------- armazenamento ----------------
+let _filaGit = Promise.resolve();
+function naFila(fn) { const p = _filaGit.then(() => fn()); _filaGit = p.catch(() => {}); return p; }
+const espera = ms => new Promise(ok => setTimeout(ok, ms));
 function StoreGitHub(token) {
   const gh = GH(token, C.owner, C.repo);
+  async function comRetentativa(fn) {
+    for (let t = 0; ; t++) {
+      try { return await naFila(fn); }
+      catch (e) {
+        if (e.status === 422 && /sha/i.test(e.message)) return;   // o arquivo já foi criado numa tentativa anterior
+        if ((e.status === 409 || e.status === 422 || e.status >= 500 || e.message === 'Failed to fetch') && t < 4) { await espera(700 * (t + 1)); continue; }
+        throw e;
+      }
+    }
+  }
   return {
     async ler() {
       const a = await gh.lerArquivo(C.arquivoDados, C.branchDados);
       if (!a) throw new Error('Base não encontrada no branch "' + C.branchDados + '". Rode o setup.html.');
       return { texto: a.texto, versao: a.sha };
     },
-    gravar: (texto, versao, msg) => gh.gravarArquivo(C.arquivoDados, C.branchDados, texto, versao, msg),
-    salvarArq: (caminho, texto, msg) => gh.gravarArquivo(caminho, C.branchDados, texto, null, msg),
+    gravar: (texto, versao, msg) => naFila(() => gh.gravarArquivo(C.arquivoDados, C.branchDados, texto, versao, msg)),
+    salvarArq: (caminho, texto, msg) => comRetentativa(() => gh.gravarArquivo(caminho, C.branchDados, texto, null, msg)),
     async lerArq(caminho) { const a = await gh.lerArquivo(caminho, C.branchDados); if (!a) throw new Error('Arquivo não encontrado'); return a.texto; },
-    apagarArq: (caminho, msg) => gh.apagarArquivo(caminho, C.branchDados, msg)
+    apagarArq: (caminho, msg) => comRetentativa(() => gh.apagarArquivo(caminho, C.branchDados, msg))
   };
 }
 function StoreLocal() {
@@ -364,7 +387,7 @@ async function lerRemoto() {
 async function carregar() { const r = await lerRemoto(); S.dados = r.dados; S.versao = r.versao; S.salt = r.salt; }
 function normalizar(d) {
   d.listas = d.listas || {}; d.usuarios = d.usuarios || [];
-  for (const k of ['setores','status','statusSetor','prioridade','categorias']) d.listas[k] = d.listas[k] || [];
+  for (const k of ['setores','status','prioridade','categorias']) d.listas[k] = d.listas[k] || [];
   d.registros.forEach(r => { r.log = r.log || []; r.fotos = r.fotos || []; });
   return d;
 }
@@ -465,10 +488,10 @@ function mudancasAuto(r, campo, valor) {
     if (!valor) { if (r.responsavel) mud.responsavel = ''; }
     else if (r.responsavel) { const sp = setorDe(r.responsavel); if (sp && sp !== valor) mud.responsavel = ''; }
   }
-  if (mud.setor && !r.statusSetor) mud.statusSetor = 'PENDENTE';
   if (mud.setor && r.status === 'A validar') mud.status = 'Em análise';
-  if (campo === 'statusSetor' && valor === 'FINALIZADA') { if (!r.dataConclusao) mud.dataConclusao = hoje(); if (r.status !== 'Concluído') mud.status = 'Concluído'; }
-  if (campo === 'statusSetor' && valor === 'ANDAMENTO' && ['A validar','Em análise'].includes(r.status)) mud.status = 'Em execução';
+  // concluída = status "Concluído"; a data de conclusão acompanha
+  if (campo === 'status' && valor === 'Concluído' && !r.dataConclusao) mud.dataConclusao = hoje();
+  if (campo === 'status' && valor !== 'Concluído' && r.status === 'Concluído' && r.dataConclusao) mud.dataConclusao = '';
   return mud;
 }
 function setReg(id, campo, valor, semAuto) {
@@ -490,11 +513,11 @@ function setReg(id, campo, valor, semAuto) {
 
 // ---------------- regras de leitura ----------------
 const L = () => S.dados.listas;
-const concluido = r => r.status === 'Concluído' || r.statusSetor === 'FINALIZADA';
+const concluido = r => r.status === 'Concluído';
 const atrasado = r => !!r.prazo && r.prazo < hoje() && !concluido(r);
-function tagStatusSetor(v) {
+function tagStatus(v) {
   if (!v) return '<span class="tag">—</span>';
-  const c = { 'FINALIZADA':'t-ok', 'RESOLVIDO PARCIALMENTE':'t-info', 'ANDAMENTO':'t-info', 'PENDENTE':'t-warn', 'ATRASO':'t-crit' }[v] || '';
+  const c = { 'Concluído':'t-ok', 'Em execução':'t-info', 'Em análise':'t-info', 'A validar':'t-warn', 'Aguardando retorno':'t-warn' }[v] || '';
   return `<span class="tag ${c}">${esc(v)}</span>`;
 }
 function tagPrio(v) { if (!v) return ''; const c = { 'ALTA':'t-crit','MÉDIA':'t-warn','BAIXA':'t-info' }[v] || ''; return `<span class="tag ${c}">${esc(v)}</span>`; }
@@ -527,7 +550,7 @@ function irPara(aba, filtros) {
   }
   S.aba = aba; S.filtros = filtros; render(); window.scrollTo(0, 0);
 }
-function render() { $('#subt').textContent = 'Regional Picos · representação de ' + ((S.dados.meta && S.dados.meta.representacao) || ''); renderAbas(); renderConteudo(); syncUI(); }
+function render() { renderAbas(); renderConteudo(); syncUI(); }
 function renderConteudo() {
   const a = S.aba, el = $('#conteudo');
   if (a === 'painel') el.innerHTML = htmlPainel();
@@ -552,35 +575,37 @@ function htmlPainel() {
   const meus = regs.filter(r => r.responsavel === S.email && !concluido(r)).length;
   const semResp = regs.filter(r => r.setor && !r.responsavel && !concluido(r)).length;
   const kpi = (v, l, aba, f, cls) => `<div class="card kpi click ${cls || ''}" ${fAttr(aba, f)}><div class="v">${v}</div><div class="l">${l}</div></div>`;
-  const porSetor = L().setores.concat(['']).map(s => { const rs = regs.filter(r => (r.setor || '') === s); return { rot: s || 'Sem setor', id: 'S:' + s, v: rs.length, v2: rs.filter(concluido).length, rs }; });
-  const cat = [...contar(regs, r => r.categoria)].sort((a, b) => b[1] - a[1]).map(([rot, v]) => ({ rot, v }));
-  const st = L().status.map(s => ({ rot: s, v: regs.filter(r => r.status === s).length }));
-  const abertos = regs.filter(r => !concluido(r) && r.responsavel);
-  const resp = [...contar(abertos, r => r.responsavel)].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([em, v]) => ({ rot: nomeU(em), em, v }));
   const max = arr => Math.max(1, ...arr.map(x => x.v));
-  const resumo = `<table class="resumo"><thead><tr><th>Setor</th><th>Total</th>${L().statusSetor.map(s => `<th>${esc(s)}</th>`).join('')}<th>Sem responsável</th><th>Prazo vencido</th><th>Alta em aberto</th></tr></thead><tbody>
-    ${porSetor.map(p => `<tr data-ir="${esc(p.id)}"><td><b>${esc(p.rot)}</b></td><td>${p.v}</td>${L().statusSetor.map(s => `<td>${p.rs.filter(r => r.statusSetor === s).length || ''}</td>`).join('')}
-      <td>${p.rs.filter(r => !r.responsavel && !concluido(r)).length || ''}</td><td>${p.rs.filter(atrasado).length || ''}</td><td>${p.rs.filter(r => r.prioridade === 'ALTA' && !concluido(r)).length || ''}</td></tr>`).join('')}
-    <tr><td><b>Total</b></td><td><b>${n}</b></td>${L().statusSetor.map(s => `<td><b>${regs.filter(r => r.statusSetor === s).length}</b></td>`).join('')}<td><b>${regs.filter(r => !r.responsavel && !concluido(r)).length}</b></td><td><b>${atr}</b></td><td><b>${alta}</b></td></tr></tbody></table>`;
-  return `<div class="intro"><div><h2>Visão geral</h2><div class="mut">Contagem de registros, não de unidades consumidoras únicas. Clique em um número para abrir a lista.</div></div>
+  const cat = [...contar(regs, r => r.categoria)].sort((a, b) => b[1] - a[1]).map(([rot, v]) => ({ rot, v }));
+  const st = L().status.map(s => ({ rot: s, v: regs.filter(r => r.status === s).length })).concat(regs.some(r => !r.status) ? [{ rot: '(sem status)', v: regs.filter(r => !r.status).length }] : []);
+  const resp = [...contar(regs.filter(r => !concluido(r) && r.responsavel), r => r.responsavel)].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([em, v]) => ({ rot: nomeU(em), em, v }));
+  const linha = (rot, id, rs, total) => {
+    const c = rs.filter(concluido).length, pc = rs.length ? Math.round(c / rs.length * 100) : 0, cel = v => v ? (total ? `<b>${v}</b>` : v) : (total ? '<b>0</b>' : '<span class="zero">·</span>');
+    return `<tr${id != null ? ` data-ir="${esc(id)}"` : ' class="tot"'}><td>${total ? '<b>Total</b>' : `<b>${esc(rot)}</b>`}</td><td>${cel(rs.length)}</td>
+      ${L().status.map(s => `<td>${cel(rs.filter(r => r.status === s).length)}</td>`).join('')}
+      <td><div class="pct"><span>${rs.length ? pc + '%' : '—'}</span><i><b style="width:${pc}%"></b></i></div></td>
+      <td>${cel(rs.filter(r => r.setor && !r.responsavel && !concluido(r)).length)}</td><td>${cel(rs.filter(atrasado).length)}</td><td>${cel(rs.filter(r => r.prioridade === 'ALTA' && !concluido(r)).length)}</td></tr>`;
+  };
+  const resumo = `<table class="resumo"><thead><tr><th>Setor</th><th>Total</th>${L().status.map(s => `<th>${esc(s)}</th>`).join('')}<th>Concluído %</th><th>Sem responsável</th><th>Prazo vencido</th><th>Alta em aberto</th></tr></thead><tbody>
+    ${L().setores.map(s => linha(s, 'S:' + s, regs.filter(r => r.setor === s))).join('')}
+    ${linha('Sem setor', 'S:', regs.filter(r => !r.setor))}${linha('', null, regs, true)}</tbody></table>`;
+  return `<div class="intro"><div><h2>Visão geral</h2><div class="mut">Contagem de reclamações. Clique em um número, setor ou barra para abrir a lista.</div></div>
     <div class="acoes"><button class="btn" data-exp="todas">Exportar tudo</button></div></div>
   <div class="kpis">
     ${kpi(meus, 'Comigo em aberto', 'meus', {}, 'eu')}
-    ${kpi(n, 'Registros', 'todas')}
+    ${kpi(n, 'Reclamações', 'todas')}
+    ${kpi(n - conc, 'Em aberto', 'todas', { aberto: 1 })}
+    ${kpi(conc, 'Concluídas', 'todas', { concl: 1 })}
     ${kpi(semSetor, 'Sem setor', 'S:')}
     ${kpi(semResp, 'Com setor, sem responsável', 'todas', { resp: '-', aberto: 1, setor: '*' })}
-    ${kpi(n - conc, 'Em aberto', 'todas', { aberto: 1 })}
-    ${kpi(conc, 'Concluídos', 'todas', { concl: 1 })}
     ${kpi(atr, 'Prazo vencido', 'todas', { atr: 1 })}
     ${kpi(alta, 'Alta em aberto', 'todas', { prioridade: 'ALTA', aberto: 1 })}
   </div>
   <div class="card bloco" style="margin-bottom:14px"><h3>Situação por setor</h3><div class="tw" style="max-height:none">${resumo}</div></div>
-  <div class="grid2">
-    <div class="card bloco"><h3>Registros por setor</h3>${barras(porSetor, max(porSetor), it => `data-ir="${esc(it.id)}"`)}
-      <div class="leg"><span><i style="background:var(--bar)"></i>Total</span><span><i style="background:#9cbbe9"></i>Concluídos</span></div></div>
+  <div class="grid3">
+    <div class="card bloco"><h3>Por status</h3>${barras(st, max(st), it => it.rot.startsWith('(') ? '' : fAttr('todas', { status: it.rot }))}</div>
     <div class="card bloco"><h3>Em aberto por responsável</h3>${resp.length ? barras(resp, max(resp), it => fAttr('todas', { resp: it.em, aberto: 1 })) : '<div class="mut">Ninguém atribuído ainda.</div>'}</div>
-    <div class="card bloco"><h3>Registros por categoria</h3>${barras(cat, max(cat), it => fAttr('todas', { categoria: it.rot }))}</div>
-    <div class="card bloco"><h3>Status geral</h3>${barras(st, max(st), it => fAttr('todas', { status: it.rot }))}</div>
+    <div class="card bloco"><h3>Por categoria</h3>${barras(cat, max(cat), it => fAttr('todas', { categoria: it.rot }))}</div>
   </div>`;
 }
 
@@ -599,7 +624,7 @@ function htmlTabela() {
   const sub = a === 'todas' ? 'Aqui se edita qualquer reclamação: setor, prioridade, responsável e status. Ao escolher um responsável, a reclamação vai para o setor dele.'
     : a === 'outros' ? 'Somente visualização das reclamações dos demais setores. Para mudar alguma coisa, use Todas · Gerência.'
     : a === 'meus' ? 'Reclamações em que você é o responsável.'
-    : setor ? 'Atualize o status do setor, o responsável e o prazo. Use "Assumir" para pegar uma reclamação. O diagnóstico e a evidência ficam no detalhe (clique na linha).'
+    : setor ? 'Atualize o status, o responsável e o prazo. Use "Assumir" para pegar uma reclamação. A reclamação só conta como concluída com o status Concluído. O diagnóstico, as fotos e a evidência ficam no detalhe (clique na linha).'
     : 'Reclamações que ainda aguardam setor. Ao escolher o setor, a linha vai para a aba dele.';
   const respOpts = `<option value="">Responsável</option><option value="${esc(S.email)}"${f.resp === S.email ? ' selected' : ''}>Só os meus</option><option value="-"${f.resp === '-' ? ' selected' : ''}>Sem responsável</option>` +
     usuarios().filter(u => u.email !== S.email).sort((x, y) => x.nome.localeCompare(y.nome)).map(u => `<option value="${esc(u.email)}"${f.resp === u.email ? ' selected' : ''}>${esc(u.nome)}</option>`).join('');
@@ -607,8 +632,7 @@ function htmlTabela() {
     <input type="search" id="fBusca" placeholder="Buscar ID, consumidor, endereço, UC, protocolo, relato…" value="${esc(f.busca || '')}">
     <select id="fCat"><option value="">Categoria</option>${opt(L().categorias, f.categoria)}</select>
     <select id="fPrio"><option value="">Prioridade</option>${opt(L().prioridade, f.prioridade)}<option value="-"${f.prioridade === '-' ? ' selected' : ''}>(sem prioridade)</option></select>
-    <select id="fStatus"><option value="">Status geral</option>${opt(L().status, f.status)}</select>
-    <select id="fSS"><option value="">Status do setor</option>${opt(L().statusSetor, f.statusSetor)}<option value="-"${f.statusSetor === '-' ? ' selected' : ''}>(sem status)</option></select>
+    <select id="fStatus"><option value="">Status</option>${opt(L().status, f.status)}</select>
     ${a === 'todas' || a === 'meus' || a === 'outros' ? `<select id="fSetor"><option value="">Setor</option>${opt(a === 'outros' ? L().setores.filter(x => x !== meuSetor()) : L().setores, f.setor)}<option value="-"${f.setor === '-' ? ' selected' : ''}>(sem setor)</option><option value="*"${f.setor === '*' ? ' selected' : ''}>(com setor)</option></select>` : ''}
     ${a !== 'meus' ? `<select id="fResp">${respOpts}</select>` : ''}
     <label><input type="checkbox" id="fAberto"${f.aberto ? ' checked' : ''}> Só em aberto</label>
@@ -618,20 +642,20 @@ function htmlTabela() {
   const assumir = r => !r.responsavel ? `<button class="btn mini" data-assumir="${esc(r.id)}">Assumir</button>` : '';
   let cab, linhas;
   if (a === 'outros') {
-    cab = '<th>ID</th><th>Consumidor / local</th><th>Setor</th><th>Categoria</th><th>Prioridade</th><th>Status do setor</th><th>Responsável</th><th>Prazo</th><th>Ação / diagnóstico</th><th>Fotos</th>';
+    cab = '<th>ID</th><th>Consumidor / local</th><th>Setor</th><th>Categoria</th><th>Prioridade</th><th>Status</th><th>Responsável</th><th>Prazo</th><th>Ação / diagnóstico</th><th>Fotos</th>';
     linhas = regs.map(r => `<tr data-id="${esc(r.id)}" class="lin ${atrasado(r) ? 'atr' : ''}">
       <td class="id">${esc(r.id)}</td>
       <td><div class="nm">${esc(r.consumidor)}</div><div class="peq">${esc(r.endereco || r.municipio)}</div></td>
       <td><b style="font-size:12.5px">${esc(r.setor)}</b></td>
       <td class="peq" style="max-width:170px">${esc(r.categoria)}</td>
       <td>${tagPrio(r.prioridade) || '<span class="peq">—</span>'}</td>
-      <td>${tagStatusSetor(r.statusSetor)}</td>
+      <td>${tagStatus(r.status)}</td>
       <td>${esc(nomeU(r.responsavel)) || '<span class="peq">—</span>'}</td>
       <td class="peq" style="white-space:nowrap">${fmtData(r.prazo)}${atrasado(r) ? ' <span class="tag t-crit">vencido</span>' : ''}</td>
       <td><div class="rel">${esc(r.acao)}</div></td>
       <td class="peq">${r.fotos.length || ''}</td></tr>`);
   } else if (a === 'todas') {
-    cab = '<th>ID</th><th>Consumidor / local</th><th>Categoria</th><th>Relato</th><th>Setor responsável</th><th>Prioridade</th><th>Responsável</th><th>Status geral</th><th>Status do setor</th>';
+    cab = '<th>ID</th><th>Consumidor / local</th><th>Categoria</th><th>Relato</th><th>Setor responsável</th><th>Prioridade</th><th>Responsável</th><th>Status</th><th>Prazo</th>';
     linhas = regs.map(r => `<tr data-id="${esc(r.id)}" class="lin ${atrasado(r) ? 'atr' : ''}">
       <td class="id">${esc(r.id)}</td>
       <td><div class="nm">${esc(r.consumidor)}</div><div class="peq">${esc(r.municipio)}${r.grupo ? ' · ' + esc(r.grupo) : ''}</div></td>
@@ -641,20 +665,19 @@ function htmlTabela() {
       <td>${sel(L().prioridade, r.prioridade, 'data-c="prioridade"')}</td>
       <td><div class="resp-cel">${selResp(r, 'data-c="responsavel"')}${assumir(r)}</div></td>
       <td>${sel(L().status, r.status, 'data-c="status"')}</td>
-      <td>${tagStatusSetor(r.statusSetor)}${r.prazo ? `<div class="peq" style="margin-top:4px">${fmtData(r.prazo)}${atrasado(r) ? ' <span class="tag t-crit">vencido</span>' : ''}</div>` : ''}</td></tr>`);
+      <td class="peq" style="white-space:nowrap">${fmtData(r.prazo) || '—'}${atrasado(r) ? '<div><span class="tag t-crit">vencido</span></div>' : ''}</td></tr>`);
   } else {
-    cab = `<th>ID</th><th>Consumidor / local</th><th>Categoria</th>${a === 'meus' ? '<th>Setor</th>' : ''}<th>Prioridade</th><th>Status do setor</th><th>Responsável</th><th>Prazo</th><th>Ação / diagnóstico</th><th>Status geral</th>`;
+    cab = `<th>ID</th><th>Consumidor / local</th><th>Categoria</th>${a === 'meus' ? '<th>Setor</th>' : ''}<th>Prioridade</th><th>Status</th><th>Responsável</th><th>Prazo</th><th>Ação / diagnóstico</th>`;
     linhas = regs.map(r => `<tr data-id="${esc(r.id)}" class="lin ${atrasado(r) ? 'atr' : ''}">
       <td class="id">${esc(r.id)}</td>
       <td><div class="nm">${esc(r.consumidor)}</div><div class="peq">${esc(r.endereco || r.municipio)}</div></td>
       <td class="peq" style="max-width:170px">${esc(r.categoria)}</td>
       ${a === 'meus' ? `<td class="peq">${esc(r.setor || '—')}</td>` : ''}
       <td>${tagPrio(r.prioridade) || '<span class="peq">—</span>'}</td>
-      <td>${sel(L().statusSetor, r.statusSetor, 'data-c="statusSetor"')}</td>
+      <td>${sel(L().status, r.status, 'data-c="status"')}</td>
       <td><div class="resp-cel">${selResp(r, 'data-c="responsavel"')}${assumir(r)}</div></td>
       <td><input type="date" data-c="prazo" value="${esc(r.prazo)}">${atrasado(r) ? '<div><span class="tag t-crit">vencido</span></div>' : ''}</td>
-      <td><div class="rel">${esc(r.acao) || '<span class="peq">Clique para registrar</span>'}</div>${r.fotos.length ? `<div class="peq">${r.fotos.length} foto${r.fotos.length > 1 ? 's' : ''}</div>` : ''}</td>
-      <td>${sel(L().status, r.status, 'data-c="status"')}</td></tr>`);
+      <td><div class="rel">${esc(r.acao) || '<span class="peq">Clique para registrar</span>'}</div>${r.fotos.length ? `<div class="peq">${r.fotos.length} foto${r.fotos.length > 1 ? 's' : ''}</div>` : ''}</td></tr>`);
   }
   return `<div class="intro"><div><h2>${esc(titulo)}</h2><div class="mut">${sub}</div></div>
     <div class="acoes"><button class="btn" data-exp="aba" title="Baixa um ZIP com a planilha das linhas visíveis (com os filtros) e as fotos de evidência">Exportar esta aba</button></div></div>
@@ -670,7 +693,6 @@ function passaFiltro(r, f) {
   if (f.categoria && r.categoria !== f.categoria) return false;
   if (f.prioridade && (f.prioridade === '-' ? r.prioridade : r.prioridade !== f.prioridade)) return false;
   if (f.status && r.status !== f.status) return false;
-  if (f.statusSetor && (f.statusSetor === '-' ? r.statusSetor : r.statusSetor !== f.statusSetor)) return false;
   if (f.setor && (f.setor === '-' ? r.setor : f.setor === '*' ? !r.setor : r.setor !== f.setor)) return false;
   if (f.resp && (f.resp === '-' ? r.responsavel : r.responsavel !== f.resp)) return false;
   if (f.aberto && concluido(r)) return false;
@@ -680,7 +702,7 @@ function passaFiltro(r, f) {
 }
 function lerFiltroUI() {
   const v = id => { const e = document.getElementById(id); return e ? (e.type === 'checkbox' ? (e.checked ? 1 : 0) : e.value) : (S.filtros[{ fSetor: 'setor', fResp: 'resp' }[id]] || ''); };
-  S.filtros = Object.assign({}, S.filtros, { busca: v('fBusca'), categoria: v('fCat'), prioridade: v('fPrio'), status: v('fStatus'), statusSetor: v('fSS'), setor: v('fSetor'), resp: v('fResp'), aberto: v('fAberto'), atr: v('fAtr') });
+  S.filtros = Object.assign({}, S.filtros, { busca: v('fBusca'), categoria: v('fCat'), prioridade: v('fPrio'), status: v('fStatus'), setor: v('fSetor'), resp: v('fResp'), aberto: v('fAberto'), atr: v('fAtr') });
 }
 function aplicarFiltroUI() {
   let vis = 0; const trs = document.querySelectorAll('#tb tr');
@@ -733,13 +755,12 @@ function abrir(id, leitura) {
     <div class="corpo">
       ${leitura ? `<div class="leitura">Visualização: esta reclamação é do setor ${esc(r.setor)}. <button class="btn mini" id="gGerencia">Editar em Todas · Gerência</button></div>` : ''}
       <div class="sec"><h4>Relato do consumidor</h4><div class="relato">${esc(r.relato)}</div></div>
-      <div class="sec"><h4>Tratativa</h4><div class="form" id="gForm">
+      <div class="sec"><h4 style="display:flex;align-items:center;gap:10px">Tratativa ${leitura ? '' : concluido(r) ? '<span class="tag t-ok">Concluída</span><button class="btn mini" id="gReabrir" type="button">Reabrir</button>' : '<button class="btn mini pri" id="gConcluir" type="button">Concluir hoje</button>'}</h4><div class="form" id="gForm">
         ${s('setor', L().setores)}${s('prioridade', L().prioridade)}
         ${campo('responsavel', `<div style="display:flex;gap:6px">${selResp(r, 'data-c="responsavel"' + dis)}${!leitura && r.responsavel !== S.email ? '<button class="btn mini" id="gAssumir" type="button">Assumir</button>' : ''}</div>`)}${i('prazo', 'date')}
-        ${s('status', L().status)}${s('statusSetor', L().statusSetor)}
+        ${s('status', L().status)}${i('dataConclusao', 'date')}
         ${i('totalClientes', 'number')}${i('totalReclamacao', 'number')}
         ${t('acao', 'O que foi verificado / executado')}
-        ${i('dataConclusao', 'date')}<div></div>
         ${t('evidencia', 'Ordem de serviço, nota, retorno ao consumidor…')}
       </div></div>
       <div class="sec"><h4>Evidências em foto</h4>
@@ -756,12 +777,15 @@ function abrir(id, leitura) {
   const vis = [...document.querySelectorAll('#tb tr:not(.hide)')].map(tr => tr.dataset.id), pos = vis.indexOf(id);
   $('#gAnt').disabled = pos <= 0; $('#gProx').disabled = pos < 0 || pos >= vis.length - 1;
   $('#gAnt').onclick = () => abrir(vis[pos - 1], leitura); $('#gProx').onclick = () => abrir(vis[pos + 1], leitura);
+  if ($('#gConcluir')) $('#gConcluir').onclick = () => { if (!r.setor) { alert('Defina o setor antes de concluir.'); return; } setReg(id, 'status', 'Concluído'); abrir(id); };
+  if ($('#gReabrir')) $('#gReabrir').onclick = () => { setReg(id, 'status', 'Em execução'); abrir(id); };
   if ($('#gAssumir')) $('#gAssumir').onclick = () => { if (setReg(id, 'responsavel', S.email)) abrir(id); };
   if ($('#gFotoArq')) $('#gFotoArq').onchange = e => { adicionarFotos(id, [...e.target.files]); e.target.value = ''; };
   renderFotos(r);
   $('#gForm').onchange = e => {
     const c = e.target.dataset.c; if (!c || leitura) return;
     setReg(id, c, e.target.value);
+    if (c === 'status') { abrir(id); return; }
     const rr = S.dados.registros.find(x => x.id === id);
     document.querySelectorAll('#gForm [data-c]').forEach(el => {
       if (el.dataset.c === 'responsavel') { el.innerHTML = opcoesResp(rr.responsavel, rr.setor); el.value = rr.responsavel || ''; }
@@ -794,7 +818,7 @@ async function comprimir(file) {
 async function adicionarFotos(id, arquivos) {
   const msg = $('#gFotoMsg'); if (!arquivos.length) return;
   const r = S.dados.registros.find(x => x.id === id);
-  let ok = 0, antes = 0, depois = 0;
+  let ok = 0, antes = 0, depois = 0; const erros = [];
   for (const [n, f] of arquivos.entries()) {
     if (msg) msg.textContent = `Enviando ${n + 1} de ${arquivos.length}…`;
     try {
@@ -808,11 +832,16 @@ async function adicionarFotos(id, arquivos) {
       const ch = 'F:' + id, ent = { t: meta.t, u: S.email, c: 'fotos', de: '', para: '+ ' + f.name };
       (S.pend[ch] = S.pend[ch] || []).push({ add: meta }); (S.pendLog[ch] = S.pendLog[ch] || []).push(ent); r.log.push(ent);
       ok++; antes += f.size; depois += blob.size;
-    } catch (e) { alert('Foto não enviada: ' + e.message); }
+    } catch (e) { erros.push(`${f.name}: ${e.message === 'Failed to fetch' ? 'sem conexão' : e.message}`); }
   }
   if (ok) agendarSalvar();
   if (S.aberto === id) { renderFotos(r); $('#gHist').innerHTML = htmlHist(r); }
-  const m = $('#gFotoMsg'); if (m && ok) m.textContent = `${ok} foto${ok > 1 ? 's' : ''} enviada${ok > 1 ? 's' : ''}: ${(antes / 1048576).toFixed(1)} MB → ${(depois / 1048576).toFixed(1)} MB.`;
+  const m = $('#gFotoMsg');
+  if (m) {
+    m.textContent = ok ? `${ok} foto${ok > 1 ? 's' : ''} enviada${ok > 1 ? 's' : ''}: ${(antes / 1048576).toFixed(1)} MB → ${(depois / 1048576).toFixed(1)} MB.` : '';
+    if (erros.length) { m.style.color = 'var(--crit)'; m.textContent += (ok ? ' ' : '') + 'Não enviadas: ' + erros.join('; ') + '. Tente de novo.'; } else m.style.color = '';
+  }
+  if (erros.length && !m) alert('Fotos não enviadas: ' + erros.join('; '));
 }
 async function urlFoto(id, arq) {
   if (_fotos.has(arq)) return _fotos.get(arq);
@@ -860,7 +889,7 @@ document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (
 function htmlUsuarios() {
   const abertos = em => S.dados.registros.filter(r => r.responsavel === em && !concluido(r)).length;
   const us = usuarios().slice().sort((a, b) => (a.setor || '').localeCompare(b.setor || '') || a.nome.localeCompare(b.nome));
-  const NOMES = { setores: 'Setores (cada um vira uma aba)', status: 'Status geral', statusSetor: 'Status do setor', prioridade: 'Prioridade', categorias: 'Categorias' };
+  const NOMES = { setores: 'Setores (cada um vira uma aba)', status: 'Status', prioridade: 'Prioridade', categorias: 'Categorias' };
   return `<div class="intro"><div><h2>Usuários</h2><div class="mut">Todo mundo que já entrou. O e-mail identifica a pessoa; o nome mostrado pode ser ajustado (acentos, por exemplo).</div></div></div>
   <div class="card tw" style="max-height:none;margin-bottom:22px"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Setor</th><th>Em aberto com a pessoa</th><th>Último acesso</th></tr></thead><tbody>
   ${us.map(u => `<tr data-user="${esc(u.email)}"><td><input data-u="nome" value="${esc(u.nome)}" style="width:200px"></td><td class="peq">${esc(u.email)}</td>
@@ -925,7 +954,7 @@ async function montarExportacao(tipo, aviso) {
   regs.forEach(r => ws.addRow(Object.assign(Object.fromEntries(COLS.map(([k]) => [k, k === 'responsavel' ? nomeU(r[k]) : CAMPOS_DATA.includes(k) ? dataExcel(r[k]) : (['totalClientes','totalReclamacao'].includes(k) && r[k] !== '' && !isNaN(r[k]) ? Number(r[k]) : r[k] || '')])), { _fotos: r.fotos.length ? { text: r.fotos.length + (r.fotos.length > 1 ? ' fotos' : ' foto'), hyperlink: `fotos/${r.id}/` } : '' })));
   ws.getColumn('_fotos').eachCell((c, n) => { if (n > 1 && c.value) c.font = { color: { argb: 'FF1F5FBF' }, underline: true }; });
   const cab = ws.getRow(1); cab.font = { bold: true, color: { argb: 'FFFFFFFF' } }; cab.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF132033' } }; cab.alignment = { vertical: 'middle', wrapText: true }; cab.height = 30;
-  const editaveis = ['setor','prioridade','status','statusSetor','responsavel','prazo','acao','dataConclusao','evidencia','totalClientes','totalReclamacao'];
+  const editaveis = ['setor','prioridade','status','responsavel','prazo','acao','dataConclusao','evidencia','totalClientes','totalReclamacao'];
   COLS.forEach(([k], i) => { if (editaveis.includes(k)) cab.getCell(i + 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F5FBF' } }; });
   ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: COLS.length + 1 } };
   CAMPOS_DATA.forEach(k => { ws.getColumn(k).numFmt = 'dd/mm/yyyy'; });
@@ -933,7 +962,7 @@ async function montarExportacao(tipo, aviso) {
   // listas suspensas (aba oculta "Listas")
   const wl = wb.addWorksheet('Listas', { state: 'hidden' });
   const nomesResp = usuarios().map(u => u.nome).sort((a, b) => a.localeCompare(b));
-  const listas = [['setor', L().setores], ['prioridade', L().prioridade], ['status', L().status], ['statusSetor', L().statusSetor], ['responsavel', nomesResp]];
+  const listas = [['setor', L().setores], ['prioridade', L().prioridade], ['status', L().status], ['responsavel', nomesResp]];
   const ultima = Math.max(regs.length + 300, 500);
   listas.forEach(([k, itens], j) => {
     const col = String.fromCharCode(65 + j);
@@ -959,18 +988,11 @@ async function montarExportacao(tipo, aviso) {
       zip.file(`fotos/${r.id}/${r.id}_${(f.t || '').slice(0, 10)}_${String(k + 1).padStart(2, '0')}.jpg`, blob);
     } catch (e) { falhas.push(`${r.id}: ${f.nome}`); }
   }
-  zip.file('LEIA-ME.txt', [
-    'Reclamações PROCON / MP · Regional Picos', `Exportado por ${S.nome} em ${new Date().toLocaleString('pt-BR')}.`, '',
-    `${base}.xlsx: ${regs.length} reclamações. A última coluna abre a pasta de fotos da linha (extraia o ZIP antes de abrir a planilha).`,
-    `fotos/<ID>/: ${total - falhas.length} fotos de evidência, nomeadas por ID e data.`, '',
-    'Para devolver a tratativa ao painel: preencha as colunas azuis e use "Importar" com a planilha ou com este ZIP.',
-    'Este arquivo contém dados pessoais (CPF, endereço): não compartilhe fora da equipe.',
-    falhas.length ? '\nFotos que não puderam ser baixadas:\n' + falhas.join('\n') : ''].join('\r\n'));
   aviso('Compactando…');
   const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = base + '.zip'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  if (falhas.length) alert(`${falhas.length} foto(s) não puderam ser baixadas; a lista está no LEIA-ME.txt.`);
+  if (falhas.length) alert(`${falhas.length} foto(s) não puderam ser baixadas:\n` + falhas.join('\n'));
 }
 
 // ---------------- importação ----------------
@@ -1064,9 +1086,9 @@ async function lerImportacao(arq) {
       } else {
         const proj = Object.assign({}, atual), daPlanilha = new Set();
         for (const [k, v] of Object.entries(lin)) if (k !== 'id' && v !== '' && (atual[k] || '') !== v) { mudancas.push({ id: lin.id, campo: k, de: atual[k] || '', para: v }); proj[k] = v; daPlanilha.add(k); }
-        // mesmas regras da tela: responsável leva a demanda ao setor dele; FINALIZADA conclui o status geral etc.
+        // mesmas regras da tela: responsável leva a demanda ao setor dele; Concluído preenche a data etc.
         const tirar = k => { const ix = mudancas.findIndex(x => x.id === lin.id && x.campo === k); if (ix >= 0) mudancas.splice(ix, 1); proj[k] = atual[k] || ''; daPlanilha.delete(k); };
-        for (const k of ['responsavel', 'setor', 'statusSetor']) if (daPlanilha.has(k)) {
+        for (const k of ['responsavel', 'setor', 'status']) if (daPlanilha.has(k)) {
           const mud = mudancasAuto(Object.assign({}, proj, { [k]: atual[k] || '' }), k, proj[k]);
           if (mud.erro) { avisos.push({ id: lin.id, msg: mud.erro }); tirar(k); continue; }
           for (const [ak, av] of Object.entries(mud)) {
